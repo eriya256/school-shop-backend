@@ -1,0 +1,127 @@
+.
+|--- middleware
+|   |--- rbac.middleware.js
+|   |--- validation.middleware.js
+|   |--- error.middleware.js
+|   |--- auth.middleware.js
+|   |--- upload.middleware.js
+|--- folder-tree.txt
+|--- .DS_Store
+|--- config
+|   |--- constants.js
+|   |--- database.js
+|   |--- swagger.js
+|--- server.js
+|--- Dockerfile
+|--- jest.config.js
+|--- tests
+|   |--- unit
+|   |   |--- payment.test.js
+|   |   |--- accounting.test.js
+|   |   |--- auth.test.js
+|   |--- .DS_Store
+|   |--- integration
+|   |   |--- {api.test.js}
+|   |--- {setup.js}
+|   |--- e2e
+|   |   |--- {user-flow.test.js}
+|--- uploads
+|   |--- temp
+|   |   |--- .gitkeep
+|   |--- .DS_Store
+|   |--- .gitkeep
+|   |--- documents
+|   |   |--- .gitkeep
+|   |--- profiles
+|   |   |--- .gitkeep
+|--- utils
+|   |--- logger.js
+|   |--- dateHelper.js
+|   |--- encryption.js
+|   |--- asyncHandler.js
+|   |--- CustomError.js
+|   |--- tokenGenerator.js
+|   |--- responseHandler.js
+|   |--- validators
+|   |   |--- auth.validator.js
+|   |   |--- child.validator.js
+|   |   |--- payment.validator.js
+|   |--- helpers
+|   |   |--- financial.helper.js
+|   |   |--- validation.helper.js
+|   |   |--- string.helper.js
+|--- models
+|   |--- Settlement.model.js
+|   |--- School.model.js
+|   |--- Token.model.js
+|   |--- ParentProfile.model.js
+|   |--- SubOrder.model.js
+|   |--- MasterOrder.model.js
+|   |--- RequiredItem.model.js
+|   |--- Transaction.model.js
+|   |--- Guardianship.model.js
+|   |--- Notification.model.js
+|   |--- User.model.js
+|   |--- Product.model.js
+|   |--- ChildProfile.model.js
+|   |--- Entitlement.model.js
+|   |--- Expense.model.js
+|--- README.md
+|--- adapters
+|   |--- .DS_Store
+|   |--- notification
+|   |   |--- email.adapter.js
+|   |   |--- sms.adapter.js
+|   |--- payment
+|   |   |--- airtel.adapter.js
+|   |   |--- base.adapter.js
+|   |   |--- mtn.adapter.js
+|--- logs
+|   |--- .DS_Store
+|   |--- access
+|   |--- .gitkeep
+|   |--- error
+|   |--- debug
+|--- .gitignore
+|--- package-lock.json
+|--- package.json
+|--- .env
+|--- docker-compose.yml
+|--- .env.example
+|--- controllers
+|   |--- payment.controller.js
+|   |--- transaction.controller.js
+|   |--- product.controller.js
+|   |--- order.controller.js
+|   |--- entitlement.controller.js
+|   |--- auth.controller.js
+|   |--- parent.controller.js
+|   |--- child.controller.js
+|   |--- vendor.controller.js
+|   |--- user.controller.js
+|   |--- admin.controller.js
+|--- routes
+|   |--- vendor.routes.js
+|   |--- order.routes.js
+|   |--- auth.routes.js
+|   |--- entitlement.routes.js
+|   |--- user.routes.js
+|   |--- product.routes.js
+|   |--- payment.routes.js
+|   |--- child.routes.js
+|   |--- transaction.routes.js
+|   |--- parent.routes.js
+|   |--- admin.routes.js
+|--- services
+|   |--- core
+|   |   |--- accounting.service.js
+|   |   |--- wallet.service.js
+|   |   |--- entitlement.service.js
+|   |   |--- settlement.service.js
+|   |   |--- payment.service.js
+|   |   |--- order.service.js
+|   |--- external
+|   |   |--- email.service.js
+|   |   |--- cron.service.js
+|   |   |--- sms.service.js
+|   |   |--- notification.service.js
