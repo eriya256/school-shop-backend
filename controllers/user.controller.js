@@ -17,6 +17,7 @@ const { pick } = require('lodash');
  */
 const exportMyData = asyncHandler(async (req, res, next) => {
   const userId = req.user.id;
+  const { userAgent, ipAddress } = AuditLogService.getRequestMetadata(req);
 
   const [
     profile,
@@ -42,6 +43,15 @@ const exportMyData = asyncHandler(async (req, res, next) => {
     transactions,
   };
   
+  // Log data export with userAgent
+  await AuditLogService.logDataExport(
+    userId,
+    'USER_PERSONAL_DATA',
+    orders.length + transactions.length + guardianships.length,
+    userAgent,
+    ipAddress
+  );
+  
   const fileName = `schoolhub-data-export-${userId}-${Date.now()}.json`;
 
   res.setHeader('Content-Type', 'application/json');
@@ -60,16 +70,19 @@ const updateMe = asyncHandler(async (req, res, next) => {
 const updateMyPreferences = asyncHandler(async (req, res, next) => {
   const allowedUpdates = ['notificationPreferences', 'privacySettings'];
   const updates = pick(req.body, allowedUpdates);
+  const { userAgent, ipAddress } = AuditLogService.getRequestMetadata(req);
 
   const user = await User.findByIdAndUpdate(req.user.id, updates, { new: true, runValidators: true });
 
-  AuditLogService.logEvent({
-    type: 'INFO_SYSTEM',
-    description: `User ${req.user.id} updated their preferences.`,
-    userId: req.user.id,
-    ipAddress: req.ip,
-    details: { updates }
-  });
+  // Log preference changes with userAgent
+  await AuditLogService.logSystemConfigChange(
+    req.user.id,
+    'USER_PREFERENCES',
+    null, // oldValue not available
+    updates,
+    userAgent,
+    ipAddress
+  );
 
   res.status(200).json({ success: true, data: user });
 });
@@ -77,6 +90,7 @@ const updateMyPreferences = asyncHandler(async (req, res, next) => {
 const deleteMe = asyncHandler(async (req, res, next) => {
     const { password } = req.body;
     const userId = req.user.id;
+    const { userAgent, ipAddress } = AuditLogService.getRequestMetadata(req);
 
     if (!password) {
         return next(new CustomError('Password is required to confirm account deletion.', 400));
@@ -85,6 +99,14 @@ const deleteMe = asyncHandler(async (req, res, next) => {
     const user = await User.findById(userId).select('+password');
 
     if (!user || !(await user.matchPassword(password))) {
+        // Log failed self-deletion attempt
+        await AuditLogService.logSensitiveOperation(
+            userId,
+            'SELF_ACCOUNT_DELETION_FAILED',
+            { reason: 'Invalid password' },
+            userAgent,
+            ipAddress
+        );
         return next(new CustomError('Incorrect password.', 401));
     }
     
@@ -92,6 +114,17 @@ const deleteMe = asyncHandler(async (req, res, next) => {
     session.startTransaction();
     try {
         await ArchivingService.archiveUser(userId, userId, req.ip, session);
+        
+        // Log successful self-deletion
+        await AuditLogService.logSensitiveOperation(
+            userId,
+            'SELF_ACCOUNT_DELETION_SUCCESS',
+            { method: 'password_confirmed_archival' },
+            userAgent,
+            ipAddress,
+            session
+        );
+        
         await session.commitTransaction();
 
         res.cookie('token', 'none', { expires: new Date(Date.now() + 10 * 1000), httpOnly: true });
@@ -158,7 +191,7 @@ const updateUserRole = asyncHandler(async (req, res, next) => {
   const { id: targetUserId } = req.params;
   const { role: newRole } = req.body;
   const adminId = req.user.id;
-  const ipAddress = req.ip;
+  const { userAgent, ipAddress } = AuditLogService.getRequestMetadata(req);
 
   const [targetUser, requestingAdmin] = await Promise.all([
     User.findById(targetUserId),
@@ -175,25 +208,29 @@ const updateUserRole = asyncHandler(async (req, res, next) => {
   }
 
   if (ArchivingService.isProtectedRole(targetUser) && targetUser.role === 'PLATFORM_OWNER') {
-    AuditLogService.logEvent({
-      type: 'SECURITY_ROLE_CHANGE_FAILED',
-      description: `Admin ${adminId} attempted to change role of PLATFORM_OWNER user ${targetUserId} to ${newRole}.`,
-      userId: adminId,
-      ipAddress,
-      details: { targetUserId, attemptedRole: newRole, oldRole: targetUser.role }
-    });
+    // Log failed attempt with userAgent
+    await AuditLogService.logPermissionEscalation(
+      adminId,
+      targetUserId,
+      targetUser.role,
+      newRole,
+      userAgent,
+      ipAddress
+    );
     return next(new CustomError('PLATFORM_OWNER role cannot be changed.', 403));
   }
 
   if (requestingAdmin.role === 'SCHOOL_ADMIN' &&
     (ArchivingService.isProtectedRole(targetUser) || newRole === 'PLATFORM_OWNER')) {
-    AuditLogService.logEvent({
-      type: 'SECURITY_ROLE_CHANGE_FAILED',
-      description: `School admin ${adminId} attempted to change role of a protected user (${targetUser.role}) or promote to PLATFORM_OWNER.`,
-      userId: adminId,
-      ipAddress,
-      details: { targetUserId, attemptedRole: newRole, oldRole: targetUser.role }
-    });
+    // Log unauthorized escalation attempt
+    await AuditLogService.logPermissionEscalation(
+      adminId,
+      targetUserId,
+      targetUser.role,
+      newRole,
+      userAgent,
+      ipAddress
+    );
     return next(new CustomError('SCHOOL_ADMINs cannot change other privileged roles or create PLATFORM_OWNERs.', 403));
   }
 
@@ -201,13 +238,15 @@ const updateUserRole = asyncHandler(async (req, res, next) => {
   targetUser.role = newRole;
   await targetUser.save({ validateBeforeSave: false });
 
-  AuditLogService.logEvent({
-    type: 'SECURITY_ROLE_CHANGE',
-    description: `User role changed: Admin ${adminId} changed role of user ${targetUserId} from ${oldRole} to ${newRole}.`,
-    userId: adminId,
-    ipAddress,
-    details: { targetUserId, oldRole, newRole }
-  });
+  // Log successful role change with userAgent
+  await AuditLogService.logPermissionEscalation(
+    adminId,
+    targetUserId,
+    oldRole,
+    newRole,
+    userAgent,
+    ipAddress
+  );
 
   res.status(200).json({
     success: true,
@@ -228,13 +267,28 @@ const archiveUser = asyncHandler(async (req, res, next) => {
   const { id: targetUserId } = req.params;
   const adminId = req.user.id;
   const actorRole = req.user.role;
-  const ipAddress = req.ip;
+  const { userAgent, ipAddress } = AuditLogService.getRequestMetadata(req);
 
   const session = await mongoose.startSession();
   session.startTransaction();
 
   try {
     const user = await ArchivingService.archiveUser(targetUserId, adminId, actorRole, ipAddress, session);
+    
+    // Log user archival with userAgent
+    await AuditLogService.logSensitiveOperation(
+      adminId,
+      'ADMIN_USER_ARCHIVAL',
+      {
+        targetUserId,
+        targetUserRole: user.role,
+        adminRole: actorRole
+      },
+      userAgent,
+      ipAddress,
+      session
+    );
+    
     await session.commitTransaction();
     res.status(200).json({
       success: true,
@@ -261,13 +315,27 @@ const archiveUser = asyncHandler(async (req, res, next) => {
 const activateUser = asyncHandler(async (req, res, next) => {
   const { id: targetUserId } = req.params;
   const adminId = req.user.id;
-  const ipAddress = req.ip;
+  const { userAgent, ipAddress } = AuditLogService.getRequestMetadata(req);
 
   const session = await mongoose.startSession();
   session.startTransaction();
 
   try {
     const user = await ArchivingService.activateUser(targetUserId, adminId, ipAddress, session);
+    
+    // Log user activation with userAgent
+    await AuditLogService.logSensitiveOperation(
+      adminId,
+      'ADMIN_USER_ACTIVATION',
+      {
+        targetUserId,
+        targetUserRole: user.role
+      },
+      userAgent,
+      ipAddress,
+      session
+    );
+    
     await session.commitTransaction();
     res.status(200).json({
       success: true,
@@ -294,7 +362,7 @@ const activateUser = asyncHandler(async (req, res, next) => {
 const deleteUser = asyncHandler(async (req, res, next) => {
   const { id: targetUserId } = req.params;
   const adminId = req.user.id;
-  const ipAddress = req.ip;
+  const { userAgent, ipAddress } = AuditLogService.getRequestMetadata(req);
 
   const user = await User.findById(targetUserId);
   if (!user) {
@@ -302,13 +370,18 @@ const deleteUser = asyncHandler(async (req, res, next) => {
   }
 
   if (ArchivingService.isProtectedRole(user)) {
-    AuditLogService.logEvent({
-      type: 'SECURITY_ACCOUNT_HARD_DELETE_FAILED',
-      description: `Admin ${adminId} attempted to hard delete a protected user (${user.role}) ${targetUserId}.`,
-      userId: adminId,
-      ipAddress,
-      details: { targetUserId, role: user.role, reason: 'Attempted to hard delete protected role' }
-    });
+    // Log failed hard delete attempt
+    await AuditLogService.logSensitiveOperation(
+      adminId,
+      'ATTEMPTED_PROTECTED_USER_HARD_DELETE',
+      {
+        targetUserId,
+        targetUserRole: user.role,
+        reason: 'Attempted to hard delete protected role'
+      },
+      userAgent,
+      ipAddress
+    );
     return next(new CustomError('Protected user accounts cannot be permanently deleted.', 403));
   }
 
@@ -320,13 +393,18 @@ const deleteUser = asyncHandler(async (req, res, next) => {
   });
 
   if (activeManagedChildren > 0) {
-    AuditLogService.logEvent({
-      type: 'SECURITY_ACCOUNT_HARD_DELETE_FAILED',
-      description: `Admin ${adminId} attempted to hard delete user ${targetUserId} who is a primary manager of active children.`,
-      userId: adminId,
-      ipAddress,
-      details: { targetUserId, reason: 'Is primary manager of active children' }
-    });
+    // Log failed hard delete attempt
+    await AuditLogService.logSensitiveOperation(
+      adminId,
+      'ATTEMPTED_PRIMARY_GUARDIAN_HARD_DELETE',
+      {
+        targetUserId,
+        activeManagedChildren,
+        reason: 'Is primary manager of active children'
+      },
+      userAgent,
+      ipAddress
+    );
     return next(new CustomError('Cannot permanently delete a user who is a primary manager of active children. Archive first.', 400));
   }
 
@@ -337,27 +415,38 @@ const deleteUser = asyncHandler(async (req, res, next) => {
     await Guardianship.deleteMany({ guardian: targetUserId }).session(session);
     await user.deleteOne({ session });
 
+    // Log successful hard delete with userAgent
+    await AuditLogService.logSensitiveOperation(
+      adminId,
+      'USER_HARD_DELETE_SUCCESS',
+      {
+        targetUserId,
+        targetUserRole: user.role,
+        deletedGuardianships: await Guardianship.countDocuments({ guardian: targetUserId })
+      },
+      userAgent,
+      ipAddress,
+      session
+    );
+
     await session.commitTransaction();
   } catch (error) {
     await session.abortTransaction();
-    AuditLogService.logEvent({
-      type: 'SECURITY_ACCOUNT_HARD_DELETE_FAILED',
-      description: `Admin ${adminId} failed to hard delete user ${targetUserId}.`,
-      userId: adminId,
-      ipAddress,
-      details: { targetUserId, errorMessage: error.message, stack: error.stack }
-    });
+    // Log failed hard delete
+    await AuditLogService.logSensitiveOperation(
+      adminId,
+      'USER_HARD_DELETE_FAILED',
+      {
+        targetUserId,
+        errorMessage: error.message
+      },
+      userAgent,
+      ipAddress
+    );
     return next(new CustomError(`Failed to permanently delete user: ${error.message}`, 500));
   } finally {
     session.endSession();
   }
-
-  AuditLogService.logHardDelete({
-    userId: targetUserId,
-    actorId: adminId,
-    ipAddress,
-    userAgent: req.headers['user-agent']
-  });
 
   res.status(200).json({
     success: true,

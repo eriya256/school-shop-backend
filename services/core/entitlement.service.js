@@ -66,30 +66,65 @@ const createEntitlements = async (childId, productId, quantity, startDate, order
 };
 
 const processEntitlementRedemption = async (entitlementId, childId, studentPin, vendorId, session) => {
-  const entitlement = await Entitlement.findById(entitlementId).session(session).populate('product');
-  if (!entitlement || entitlement.child.toString() !== childId) throw new CustomError('Entitlement not found or does not belong to this child.', 404);
-  if (entitlement.status !== ENTITLEMENT_STATUS.ACTIVE) {
-    const message = entitlement.status === ENTITLEMENT_STATUS.REDEEMED
-      ? 'This entitlement has already been redeemed.'
-      : `This entitlement is ${entitlement.status.toLowerCase()}.`;
-    throw new CustomError(message, 400);
-  }
-
+  // Validate PIN first (before atomic operation)
   const child = await ChildProfile.findById(childId).select('+walletPin firstName lastName').session(session);
   if (!child || !(await child.matchPin(studentPin))) throw new CustomError('Invalid student PIN.', 401);
   if (child.isArchived) throw new CustomError('Child profile is inactive or archived.', 400);
 
+  // Get current date for expiry check
   const today = new Date();
   today.setUTCHours(0, 0, 0, 0);
-  if (entitlement.validForDate && entitlement.validForDate < today) throw new CustomError('Entitlement has expired.', 400);
 
-  entitlement.status = ENTITLEMENT_STATUS.REDEEMED;
-  entitlement.redeemedBy = vendorId;
-  entitlement.redeemedAt = new Date();
-  await entitlement.save({ session });
+  // ATOMIC OPERATION: Find and update entitlement status in one command
+  // This prevents double-redemption even with concurrent requests
+  const entitlement = await Entitlement.findOneAndUpdate(
+    {
+      _id: entitlementId,
+      child: childId,
+      status: ENTITLEMENT_STATUS.ACTIVE,
+      // Ensure entitlement hasn't expired
+      $or: [
+        { validForDate: { $gte: today } },
+        { validForDate: null }
+      ]
+    },
+    {
+      status: ENTITLEMENT_STATUS.REDEEMED,
+      redeemedBy: vendorId,
+      redeemedAt: new Date()
+    },
+    {
+      new: true,
+      session: session
+    }
+  ).populate('product');
 
-  const product = await Product.findById(entitlement.product).session(session);
+  // If no document was updated, determine why
+  if (!entitlement) {
+    // Check if entitlement exists at all
+    const existingEntitlement = await Entitlement.findOne({ _id: entitlementId, child: childId }).session(session);
+    
+    if (!existingEntitlement) {
+      throw new CustomError('Entitlement not found or does not belong to this child.', 404);
+    }
+    
+    if (existingEntitlement.status !== ENTITLEMENT_STATUS.ACTIVE) {
+      const message = existingEntitlement.status === ENTITLEMENT_STATUS.REDEEMED
+        ? 'This entitlement has already been redeemed.'
+        : `This entitlement is ${existingEntitlement.status.toLowerCase()}.`;
+      throw new CustomError(message, 400);
+    }
+    
+    if (existingEntitlement.validForDate && existingEntitlement.validForDate < today) {
+      throw new CustomError('Entitlement has expired.', 400);
+    }
+    
+    // If we get here, something unexpected happened
+    throw new CustomError('Unable to redeem entitlement. Please try again.', 500);
+  }
 
+  // Record the transaction for vendor earnings
+  const product = entitlement.product;
   await Transaction.create([{
     transactionId: `REDEMPTION_${uuidv4()}`,
     type: TRANSACTION_TYPES.FINANCIAL_PURCHASE,
@@ -111,6 +146,7 @@ const processEntitlementRedemption = async (entitlementId, childId, studentPin, 
 
   logger.info(`Entitlement ${entitlementId} redeemed by vendor ${vendorId}.`);
 
+  // Send notifications to guardians
   const guardianships = await Guardianship.find({ child: child._id, status: 'ACTIVE' }).populate('guardian');
   for (const g of guardianships) {
     if (g.guardian) {

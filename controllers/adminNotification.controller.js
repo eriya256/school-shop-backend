@@ -14,8 +14,61 @@ const { ROLES } = require('../config/constants');
 const logger = require('../utils/logger');
 
 /**
+ * @desc    Get all admin notifications for the logged-in admin
+ * @route   GET /api/v1/admin-notifications
+ * @access  Private (Platform Owner, School Admin)
+ */
+exports.getAdminNotifications = asyncHandler(async (req, res, next) => {
+    const adminId = req.user.id;
+    
+    const Notification = mongoose.model('Notification');
+    
+    // --- FIX: Query by 'recipient' instead of 'recipientId' ---
+    const notifications = await Notification.find({ 
+        recipient: adminId,
+    })
+    .sort({ createdAt: -1 })
+    .limit(50);
+    
+    // --- FIX: Query by 'recipient' ---
+    const unreadCount = await Notification.countDocuments({
+        recipient: adminId,
+        isRead: false
+    });
+    
+    res.status(200).json({
+        success: true,
+        count: notifications.length,
+        data: notifications,
+        unreadCount
+    });
+});
+
+/**
+ * @desc    Mark all admin notifications as read
+ * @route   PATCH /api/v1/admin-notifications/read-all
+ * @access  Private (Platform Owner, School Admin)
+ */
+exports.markAllAdminNotificationsAsRead = asyncHandler(async (req, res, next) => {
+    const adminId = req.user.id;
+    
+    const Notification = mongoose.model('Notification');
+    
+    // --- FIX: Query by 'recipient' ---
+    await Notification.updateMany(
+        { recipient: adminId, isRead: false },
+        { isRead: true, readAt: new Date() }
+    );
+    
+    res.status(200).json({
+        success: true,
+        message: 'All notifications marked as read'
+    });
+});
+
+/**
  * @desc    Send a notification to all parents of a specific school
- * @route   POST /api/v1/admin/schools/:schoolId/notifications
+ * @route   POST /api/v1/admin-notifications/schools/:schoolId/notifications
  * @access  Private (Platform Owner, School Admin)
  */
 exports.sendSchoolWideNotification = [
@@ -33,7 +86,6 @@ exports.sendSchoolWideNotification = [
         return next(new CustomError('School not found.', 404));
     }
 
-    // Security Check
     if (req.user.role === ROLES.SCHOOL_ADMIN && req.user.school?.toString() !== schoolId) {
         return next(new CustomError('You are not authorized to send notifications for this school.', 403));
     }

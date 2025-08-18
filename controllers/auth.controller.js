@@ -15,7 +15,27 @@ const sendTokenResponse = (user, statusCode, res) => {
     sameSite: 'Strict',
   };
   if (process.env.NODE_ENV === 'production') { options.secure = true; }
-  AuditLogService.logLogin({ userId: user._id, ipAddress: res.req.ip, userAgent: res.req.headers['user-agent'], success: true });
+  
+  // SAFE APPROACH: Try new method first, fallback to old method
+  try {
+    if (typeof AuditLogService.getRequestMetadata === 'function' && 
+        typeof AuditLogService.logLoginAttempt === 'function') {
+      const { userAgent, ipAddress } = AuditLogService.getRequestMetadata(res.req);
+      AuditLogService.logLoginAttempt(user._id, true, userAgent, ipAddress);
+    } else {
+      // Fallback to the old method that works
+      AuditLogService.logLogin({ 
+        userId: user._id, 
+        ipAddress: res.req.ip, 
+        userAgent: res.req.headers['user-agent'], 
+        success: true 
+      });
+    }
+  } catch (auditError) {
+    console.error('Audit logging failed (non-critical):', auditError);
+    // Don't let audit logging failure break login
+  }
+  
   res.status(statusCode).cookie('token', token, options).json({ success: true, });
 };
 
@@ -41,14 +61,43 @@ exports.register = asyncHandler(async (req, res, next) => {
   });
   // --- END OF FIX ---
 
-  AuditLogService.logEvent({
-      type: 'SECURITY_REGISTER',
-      description: `New parent registration for email: ${email}`,
-      userId: user._id, ipAddress: req.ip, userAgent: req.headers['user-agent']
-  });
+  // SAFE APPROACH: Try new audit method first, fallback to old
+  try {
+    if (typeof AuditLogService.getRequestMetadata === 'function') {
+      const { userAgent, ipAddress } = AuditLogService.getRequestMetadata(req);
+      await AuditLogService.logEvent(
+        'SECURITY_REGISTER',
+        user._id,
+        {
+          description: `New parent registration for email: ${email}`,
+          action: 'user_registration'
+        },
+        userAgent,
+        ipAddress
+      );
+    } else {
+      // Fallback to old method
+      AuditLogService.logEvent({
+        type: 'SECURITY_REGISTER',
+        description: `New parent registration for email: ${email}`,
+        userId: user._id, 
+        ipAddress: req.ip, 
+        userAgent: req.headers['user-agent']
+      });
+    }
+  } catch (auditError) {
+    console.error('Registration audit logging failed (non-critical):', auditError);
+  }
   
-  // Send welcome notification if you have this service implemented
-  // await NotificationService.sendWelcomeNotification(user._id);
+  // SAFE NOTIFICATION APPROACH: Don't let notifications break registration
+  try {
+    if (typeof NotificationService.sendWelcomeNotification === 'function') {
+      await NotificationService.sendWelcomeNotification(user._id);
+    }
+  } catch (notificationError) {
+    console.error("Failed to send welcome notification (non-critical):", notificationError);
+    // Don't break registration if notification fails
+  }
 
   sendTokenResponse(user, 201, res);
 });
@@ -63,12 +112,34 @@ exports.login = asyncHandler(async (req, res, next) => {
   const user = await User.findOne({ email }).select('+password');
 
   if (!user || !(await user.matchPassword(password))) {
+    // SAFE APPROACH: Log failed login attempt without breaking flow
+    try {
+      if (typeof AuditLogService.getRequestMetadata === 'function' && 
+          typeof AuditLogService.logLoginAttempt === 'function') {
+        const { userAgent, ipAddress } = AuditLogService.getRequestMetadata(req);
+        if (user) {
+          await AuditLogService.logLoginAttempt(user._id, false, userAgent, ipAddress, 'Invalid password');
+        }
+      } else if (user) {
+        // Fallback method
+        AuditLogService.logLogin({ 
+          userId: user._id, 
+          ipAddress: req.ip, 
+          userAgent: req.headers['user-agent'], 
+          success: false,
+          reason: 'Invalid password'
+        });
+      }
+    } catch (auditError) {
+      console.error('Failed login audit logging failed (non-critical):', auditError);
+    }
+    
     return next(new CustomError('Invalid credentials', 401));
   }
+  
   sendTokenResponse(user, 200, res);
 });
 
-// --- ADD THIS NEW FUNCTION ---
 /**
  * @desc    Update user password
  * @route   PATCH /api/v1/auth/updatepassword
@@ -89,12 +160,24 @@ exports.updatePassword = asyncHandler(async (req, res, next) => {
   user.password = newPassword;
   await user.save();
 
-  AuditLogService.logEvent({
-    type: 'SECURITY_PASSWORD_CHANGE',
-    description: `User ${user._id} successfully changed their password.`,
-    userId: user._id,
-    ipAddress: req.ip,
-  });
+  // SAFE APPROACH: Try new audit method first, fallback to old
+  try {
+    if (typeof AuditLogService.getRequestMetadata === 'function' && 
+        typeof AuditLogService.logPasswordChange === 'function') {
+      const { userAgent, ipAddress } = AuditLogService.getRequestMetadata(req);
+      await AuditLogService.logPasswordChange(user._id, userAgent, ipAddress);
+    } else {
+      // Fallback to old method
+      AuditLogService.logEvent({
+        type: 'SECURITY_PASSWORD_CHANGE',
+        description: `User ${user._id} successfully changed their password.`,
+        userId: user._id,
+        ipAddress: req.ip,
+      });
+    }
+  } catch (auditError) {
+    console.error('Password change audit logging failed (non-critical):', auditError);
+  }
 
   // 3. Log user out of all other sessions by sending a new token
   sendTokenResponse(user, 200, res);
@@ -117,16 +200,43 @@ exports.getMe = asyncHandler(async (req, res, next) => {
  */
 exports.logout = asyncHandler(async (req, res, next) => {
   if(req.user) {
-    AuditLogService.logLogout({
-      userId: req.user.id,
-      ipAddress: req.ip,
-      userAgent: req.headers['user-agent']
-    });
+    // SAFE APPROACH: Try new audit method first, fallback to old
+    try {
+      if (typeof AuditLogService.getRequestMetadata === 'function') {
+        const { userAgent, ipAddress } = AuditLogService.getRequestMetadata(req);
+        await AuditLogService.logEvent(
+          'SECURITY_LOGOUT',
+          req.user.id,
+          {
+            action: 'user_logout'
+          },
+          userAgent,
+          ipAddress
+        );
+      } else {
+        // Fallback to old method
+        AuditLogService.logLogout({
+          userId: req.user.id,
+          ipAddress: req.ip,
+          userAgent: req.headers['user-agent']
+        });
+      }
+    } catch (auditError) {
+      console.error('Logout audit logging failed (non-critical):', auditError);
+    }
   }
-  res.cookie('token', 'none', {
-    expires: new Date(Date.now() + 10 * 1000),
+  
+  // 🔧 FIXED: Properly clear the cookie instead of setting it to 'none'
+  const cookieOptions = {
     httpOnly: true,
-    sameSite: 'Strict'
-  });
+    sameSite: 'Strict',
+    expires: new Date(0) // Set to past date to clear
+  };
+  
+  if (process.env.NODE_ENV === 'production') {
+    cookieOptions.secure = true;
+  }
+  
+  res.clearCookie('token', cookieOptions);
   res.status(200).json({ success: true, data: {}, });
 });

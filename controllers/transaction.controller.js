@@ -30,7 +30,7 @@ const getAllTransactions = asyncHandler(async (req, res, next) => {
       };
   }
 
-  // NEW: Handle filter parameter (for Swift app)
+  // Handle filter parameter (for Swift app)
   if (req.query.filter) {
       if (req.query.filter === 'FINANCIAL') {
           query.type = { $regex: '^FINANCIAL' };
@@ -77,9 +77,14 @@ const getAllTransactions = asyncHandler(async (req, res, next) => {
   }
 
   try {
-    const transactions = await Transaction.find(query).sort('-createdAt').limit(parseInt(req.query.limit) || 100);
+    // 🔥 KEY FIX: Populate child data with required fields
+    const transactions = await Transaction.find(query)
+      .populate('child', 'firstName lastName grade _id') // Get child details
+      .populate('user', 'firstName lastName email _id') // Also populate user for completeness
+      .sort('-createdAt')
+      .limit(parseInt(req.query.limit) || 100);
 
-    // NEW: Ensure amount is always a number for consistency
+    // Ensure amount is always a number for consistency
     const sanitizedTransactions = transactions.map(transaction => {
       const transactionObj = transaction.toObject();
       if (transactionObj.amount !== undefined && transactionObj.amount !== null) {
@@ -104,7 +109,10 @@ const getTransaction = asyncHandler(async (req, res, next) => {
     const userId = req.user.id;
     const userRole = req.user.role;
 
-    const transaction = await Transaction.findById(id);
+    // 🔥 KEY FIX: Also populate child data in single transaction fetch
+    const transaction = await Transaction.findById(id)
+      .populate('child', 'firstName lastName grade _id')
+      .populate('user', 'firstName lastName email _id');
 
     if (!transaction) {
         return next(new CustomError('Transaction not found.', 404));
@@ -113,11 +121,11 @@ const getTransaction = asyncHandler(async (req, res, next) => {
     if (userRole === ROLES.PLATFORM_OWNER || userRole === ROLES.SCHOOL_ADMIN) {
         // Full access
     } else if (userRole === ROLES.PARENT || userRole === ROLES.MANAGER || userRole === ROLES.SPONSOR) {
-        const isRelatedToUser = transaction.user && transaction.user.toString() === userId.toString();
+        const isRelatedToUser = transaction.user && transaction.user._id.toString() === userId.toString();
         
         let isRelatedToChild = false;
         if (transaction.child) {
-            const guardianship = await Guardianship.findOne({ child: transaction.child, guardian: userId, isArchived: false, status: 'ACTIVE' });
+            const guardianship = await Guardianship.findOne({ child: transaction.child._id, guardian: userId, isArchived: false, status: 'ACTIVE' });
             isRelatedToChild = !!guardianship;
         }
 
@@ -128,7 +136,7 @@ const getTransaction = asyncHandler(async (req, res, next) => {
         return next(new CustomError('Unauthorized to view this transaction.', 403));
     }
 
-    // NEW: Ensure amount is a number
+    // Ensure amount is a number
     const transactionObj = transaction.toObject();
     if (transactionObj.amount !== undefined && transactionObj.amount !== null) {
         transactionObj.amount = Number(transactionObj.amount);

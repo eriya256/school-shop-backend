@@ -10,8 +10,7 @@ const NotificationService = require('../services/external/notification.service')
 const inviteGuardian = asyncHandler(async (req, res, next) => {
   const { childId, inviteeEmail, role } = req.body;
   const inviterId = req.user.id;
-  const ipAddress = req.ip;
-  const userAgent = req.headers['user-agent'];
+  const { userAgent, ipAddress } = AuditLogService.getRequestMetadata(req);
 
   const inviterGuardianship = await Guardianship.findOne({ child: childId, guardian: inviterId });
   if (!inviterGuardianship || inviterGuardianship.role !== 'Manager') {
@@ -35,13 +34,15 @@ const inviteGuardian = asyncHandler(async (req, res, next) => {
     status: 'ACTIVE'
   });
 
-  AuditLogService.logGuardianInvite({
+  // Log with userAgent and ipAddress
+  await AuditLogService.logGuardianInvite(
     inviterId,
-    inviteeId: invitee._id,
+    inviteeEmail,
     childId,
-    role: newGuardianship.role,
+    newGuardianship.role,
+    userAgent,
     ipAddress
-  });
+  );
 
   const child = await ChildProfile.findById(childId);
   await NotificationService.createNotification({
@@ -64,7 +65,7 @@ const inviteGuardian = asyncHandler(async (req, res, next) => {
 const manageGuardianRole = asyncHandler(async (req, res, next) => {
   const { childId, targetGuardianId, newRole } = req.body;
   const requesterId = req.user.id;
-  const ipAddress = req.ip;
+  const { userAgent, ipAddress } = AuditLogService.getRequestMetadata(req);
 
   const requesterGuardianship = await Guardianship.findOne({ child: childId, guardian: requesterId });
   if (!requesterGuardianship || requesterGuardianship.role !== 'Manager') {
@@ -77,15 +78,21 @@ const manageGuardianRole = asyncHandler(async (req, res, next) => {
   }
 
   if (targetGuardianship.isPrimary) {
-    AuditLogService.logGuardianRoleChange({
-      actorId: requesterId,
-      targetGuardianId,
-      childId,
-      oldRole: targetGuardianship.role,
-      newRole,
-      ipAddress,
-      details: { status: 'Failed', reason: 'Attempted to change role of primary guardian' }
-    });
+    // Log failed attempt with userAgent
+    await AuditLogService.logSensitiveOperation(
+      requesterId,
+      'ATTEMPTED_PRIMARY_GUARDIAN_ROLE_CHANGE',
+      {
+        targetGuardianId,
+        childId,
+        oldRole: targetGuardianship.role,
+        attemptedNewRole: newRole,
+        status: 'FAILED',
+        reason: 'Attempted to change role of primary guardian'
+      },
+      userAgent,
+      ipAddress
+    );
     return next(new CustomError('Primary guardians cannot be modified or removed.', 403));
   }
 
@@ -93,14 +100,15 @@ const manageGuardianRole = asyncHandler(async (req, res, next) => {
   targetGuardianship.role = newRole;
   await targetGuardianship.save();
 
-  AuditLogService.logGuardianRoleChange({
-    actorId: requesterId,
-    targetGuardianId,
+  // Log successful role change with userAgent
+  await AuditLogService.logGuardianRoleChange(
+    requesterId,
     childId,
     oldRole,
     newRole,
+    userAgent,
     ipAddress
-  });
+  );
 
   res.status(200).json({
     success: true,
@@ -111,7 +119,7 @@ const manageGuardianRole = asyncHandler(async (req, res, next) => {
 const removeGuardian = asyncHandler(async (req, res, next) => {
   const { childId, targetGuardianId } = req.body;
   const requesterId = req.user.id;
-  const ipAddress = req.ip;
+  const { userAgent, ipAddress } = AuditLogService.getRequestMetadata(req);
 
   const requesterGuardianship = await Guardianship.findOne({ child: childId, guardian: requesterId });
   if (!requesterGuardianship || requesterGuardianship.role !== 'Manager') {
@@ -124,13 +132,19 @@ const removeGuardian = asyncHandler(async (req, res, next) => {
   }
 
   if (targetGuardianship.isPrimary) {
-    AuditLogService.logGuardianRemoved({
-      actorId: requesterId,
-      targetGuardianId,
-      childId,
-      ipAddress,
-      details: { status: 'Failed', reason: 'Attempted to remove primary guardian' }
-    });
+    // Log failed attempt with userAgent
+    await AuditLogService.logSensitiveOperation(
+      requesterId,
+      'ATTEMPTED_PRIMARY_GUARDIAN_REMOVAL',
+      {
+        targetGuardianId,
+        childId,
+        status: 'FAILED',
+        reason: 'Attempted to remove primary guardian'
+      },
+      userAgent,
+      ipAddress
+    );
     return next(new CustomError('Primary guardians cannot be modified or removed.', 403));
   }
 
@@ -138,12 +152,19 @@ const removeGuardian = asyncHandler(async (req, res, next) => {
   targetGuardianship.status = 'INACTIVE';
   await targetGuardianship.save();
 
-  AuditLogService.logGuardianRemoved({
-    actorId: requesterId,
-    targetGuardianId,
-    childId,
+  // Log successful guardian removal with userAgent
+  await AuditLogService.logSensitiveOperation(
+    requesterId,
+    'GUARDIAN_REMOVAL',
+    {
+      targetGuardianId,
+      childId,
+      status: 'SUCCESS',
+      previousRole: targetGuardianship.role
+    },
+    userAgent,
     ipAddress
-  });
+  );
 
   res.status(200).json({
     success: true,

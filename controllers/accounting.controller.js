@@ -7,7 +7,7 @@ const SubOrder = mongoose.model('SubOrder');
 const ChildProfile = mongoose.model('ChildProfile');
 const asyncHandler = require('../utils/asyncHandler');
 const CustomError = require('../utils/CustomError');
-const { ROLES, TRANSACTION_TYPES } = require('../config/constants');
+const { ROLES, TRANSACTION_TYPES, PAYMENT_PROVIDERS } = require('../config/constants'); // FIX: Import PAYMENT_PROVIDERS
 const WalletService = require('../services/core/wallet.service');
 const { param, body } = require('express-validator');
 const { validate } = require('../middleware/validation.middleware');
@@ -21,12 +21,13 @@ const topUpChildWalletAdmin = [
     const { amount, currency } = req.body;
     if (amount <= 0) return next(new CustomError('Please provide a valid, positive amount.', 400));
 
+    // FIX: Use PAYMENT_PROVIDERS constant instead of hardcoded string
     await WalletService.addFunds(
       childId,
       Number(amount),
       currency || 'UGX',
       req.user.id,
-      'internal',
+      PAYMENT_PROVIDERS.INTERNAL, // FIX: Use constant instead of 'internal'
       `ADMIN_TOPUP_${childId}_${Date.now()}`
     );
 

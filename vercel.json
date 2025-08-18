@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "builds": [
+    {
+      "src": "server.js",
+      "use": "@vercel/node"
+    }
+  ],
+  "routes": [
+    {
+      "src": "/api/v1/payments/mtn/callback",
+      "dest": "/server.js",
+      "methods": ["POST"],
+      "middleware": true
+    },
+    {
+      "src": "/(.*)",
+      "dest": "/server.js"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/v1/your-cron-endpoint",
+      "schedule": "0 * * * *"
+    }
+  ]
+}

@@ -113,6 +113,49 @@ const getAllRequiredItems = asyncHandler(async (req, res, next) => {
   });
 });
 
+// NEW FUNCTION: Get required items for a specific child
+const getRequiredItemsForChild = asyncHandler(async (req, res, next) => {
+  const { schoolId, grade } = req.query;
+
+  if (!schoolId) {
+    return next(new CustomError('School ID is required', 400));
+  }
+
+  // Build query
+  const query = {
+    school: schoolId,
+    isCurrentlyRequired: true,
+    isArchived: false
+  };
+
+  // Add grade filter if provided
+  if (grade) {
+    query.$or = [
+      { grade: grade },
+      { grade: { $exists: false } }, // Include items without specific grade
+      { grade: null }
+    ];
+  }
+
+  try {
+    const requiredItems = await RequiredItem.find(query)
+      .populate('school', 'name city')
+      .sort({ category: 1, name: 1 });
+
+    console.log(`📋 Found ${requiredItems.length} required items for school ${schoolId}, grade ${grade || 'any'}`);
+
+    return res.status(200).json({
+      success: true,
+      count: requiredItems.length,
+      data: requiredItems
+    });
+
+  } catch (error) {
+    console.error('Error fetching required items:', error);
+    return next(new CustomError('Failed to fetch required items', 500));
+  }
+});
+
 const getRequiredItem = asyncHandler(async (req, res, next) => {
   const requiredItem = await RequiredItem.findById(req.params.id)
     .populate('school', 'name');
@@ -235,4 +278,5 @@ module.exports = {
   updateRequiredItem,
   deleteRequiredItemSoft,
   activateRequiredItem,
+  getRequiredItemsForChild, // ADD THIS NEW EXPORT
 };

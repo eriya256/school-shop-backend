@@ -13,10 +13,10 @@ const {
     getAllChildrenAdmin,
     validateBulkSchoolImport,
     commitBulkSchoolImport,
-    getSchoolGrades, // <-- IMPORT THE NEW FUNCTION
+    getSchoolGrades,
+    checkEmailExists,
+    sendSchoolNotification,
 } = require('../controllers/admin.controller');
-
-// Note: settlement routes are correctly in their own file, so they are not needed here.
 
 const { protect } = require('../middleware/auth.middleware');
 const { authorize } = require('../middleware/rbac.middleware');
@@ -31,12 +31,11 @@ router.route('/schools')
     .post(protect, authorize(ROLES.PLATFORM_OWNER), createSchool)
     .get(protect, authorize(ROLES.PLATFORM_OWNER, ROLES.SCHOOL_ADMIN), getAllSchools);
 
-// --- THIS IS THE NEW, CORRECTLY PLACED ROUTE ---
+// School-specific routes
 router.route('/schools/:schoolId/grades').get(protect, authorize(ROLES.PLATFORM_OWNER, ROLES.SCHOOL_ADMIN), getSchoolGrades);
-// ---------------------------------------------
 
 router.route('/schools/:id')
-    .put(protect, authorize(ROLES.PLATFORM_OWNER), updateSchool); // Using PUT for consistency
+    .put(protect, authorize(ROLES.PLATFORM_OWNER), updateSchool);
 
 router.route('/schools/:id/archive').patch(protect, authorize(ROLES.PLATFORM_OWNER), archiveSchool);
 router.route('/schools/:id/activate').patch(protect, authorize(ROLES.PLATFORM_OWNER), activateSchool);
@@ -52,8 +51,16 @@ router.route('/children')
     .post(protect, authorize(ROLES.PLATFORM_OWNER, ROLES.SCHOOL_ADMIN), createChildAndPrimaryGuardian)
     .get(protect, authorize(ROLES.PLATFORM_OWNER, ROLES.SCHOOL_ADMIN), getAllChildrenAdmin);
 
-// In admin.routes.js, add this route:
+// Child seeding route (alias for compatibility)
 router.route('/children/seed')
     .post(protect, authorize(ROLES.PLATFORM_OWNER, ROLES.SCHOOL_ADMIN), createChildAndPrimaryGuardian);
+
+// Email validation route
+router.route('/users/check-email')
+    .get(protect, authorize(ROLES.PLATFORM_OWNER, ROLES.SCHOOL_ADMIN), checkEmailExists);
+
+// School Notifications Route
+router.route('/schools/:schoolId/notifications')
+    .post(protect, authorize(ROLES.PLATFORM_OWNER, ROLES.SCHOOL_ADMIN), sendSchoolNotification);
 
 module.exports = router;

@@ -58,12 +58,16 @@ class CronService {
       const now = new Date();
       now.setUTCHours(0,0,0,0);
 
-      // Populate child and product for notification details
+      // Populate child, product, AND masterOrder with buyer for refund attribution
       const expiredEntitlements = await Entitlement.find({
         status: ENTITLEMENT_STATUS.ACTIVE,
         validForDate: { $lt: now }
       }).populate('child', 'walletBalance currency firstName lastName')
         .populate('product', 'name')
+        .populate({
+          path: 'masterOrder',
+          select: 'buyer'
+        })
         .session(session);
 
       if (expiredEntitlements.length === 0) {
@@ -79,6 +83,11 @@ class CronService {
           logger.warn(`Skipping refund for entitlement ${entitlement._id}: Child or Product info missing.`, { entitlementId: entitlement._id });
           continue;
         }
+        
+        if (!entitlement.masterOrder || !entitlement.masterOrder.buyer) {
+          logger.warn(`Skipping refund for entitlement ${entitlement._id}: Original buyer could not be determined from masterOrder.`, { entitlementId: entitlement._id });
+          continue;
+        }
 
         try {
           // Update entitlement status first
@@ -86,27 +95,28 @@ class CronService {
           entitlement.refundedAt = new Date();
           await entitlement.save({ session });
 
-          // Add funds to child's wallet
+          // Add funds to child's wallet with proper user attribution
           await WalletService.addFunds(
             entitlement.child._id,
             entitlement.value,
             entitlement.currency || CURRENCIES.UGX,
-            null, // No specific user initiating from cron
+            entitlement.masterOrder.buyer, // Use the original buyer from masterOrder
             PAYMENT_PROVIDERS.INTERNAL,
             `REFUND_EXPIRED_ENT_${uuidv4()}`,
             session
           );
 
-          logger.info(`Refunded ${entitlement.value} ${entitlement.currency} to child ${entitlement.child._id} for expired entitlement ${entitlement._id}.`);
+          logger.info(`Refunded ${entitlement.value} ${entitlement.currency} to child ${entitlement.child._id} for expired entitlement ${entitlement._id}, attributed to buyer ${entitlement.masterOrder.buyer}.`);
 
-          // FIX: Send notification about expired/refunded entitlement to the child's guardians
+          // Send notification about expired/refunded entitlement to the child's guardians
           const Guardianship = mongoose.model('Guardianship'); // Dynamically get model to avoid circular dependency
           const guardianships = await Guardianship.find({ child: entitlement.child._id, status: 'ACTIVE' }).populate('guardian');
           for (const g of guardianships) {
               if (g.guardian) { // Ensure guardian user exists
-                  await NotificationService.send({
+                  // --- THIS IS THE FIX: Changed .send to .createNotification ---
+                  await NotificationService.createNotification({
                       recipientId: g.guardian._id,
-                      type: 'entitlement_expired_refunded', // Define this new type in notification.service.js
+                      type: 'entitlement_expired_refunded', // This type is now defined in notification.service.js
                       data: {
                           childName: `${entitlement.child.firstName} ${entitlement.child.lastName}`,
                           productName: entitlement.product.name,

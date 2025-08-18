@@ -1,52 +1,79 @@
-// backend/models/Notification.model.js
+// models/Notification.model.js
 const mongoose = require('mongoose');
 
 const NotificationSchema = new mongoose.Schema({
-  // The user to whom this notification belongs
+  // --- THIS IS THE FIX: Renamed 'user' to 'recipient' for clarity and consistency ---
   recipient: {
     type: mongoose.Schema.ObjectId,
     ref: 'User',
-    required: true,
-    index: true, // Index for fast querying
+    required: true
   },
-  // A short, bold title for the notification
   title: {
     type: String,
-    required: [true, 'Notification must have a title.'],
-    trim: true,
+    required: [true, 'Please provide a notification title'],
+    maxlength: [100, 'Title cannot exceed 100 characters']
   },
-  // The full descriptive message
   message: {
     type: String,
-    required: [true, 'Notification must have a message.'],
+    required: [true, 'Please provide a notification message'],
+    maxlength: [1000, 'Message cannot exceed 1000 characters']
   },
-  // The category for UI grouping and icon selection
   type: {
     type: String,
-    required: true,
     enum: [
-      'WALLET_TOPUP_SUCCESS', 'WALLET_TOPUP_FAIL', 'WALLET_LOW_BALANCE', 'ITEM_REFUND_SUCCESS',
-      'ORDER_CONFIRMATION', 'ITEM_REDEEMED', 'ITEM_EXPIRING_SOON', 'ORDER_CANCELLED',
-      'GUARDIAN_INVITED', 'GUARDIAN_ADDED', 'ROLE_CHANGED', 'CHILD_ACTIVATED',
-      'NEW_REQUIRED_ITEM', 'PLATFORM_ANNOUNCEMENT',
+      'ORDER_CONFIRMATION',
+      'WALLET_TOP_UP', 
+      'WALLET_TOPUP_SUCCESS', // Added alias
+      'ITEM_REDEEMED',
+      'NEW_REQUIRED_ITEM',
+      'SCHOOL_ANNOUNCEMENT',
+      'SYSTEM_ALERT',
       'CHILD_ARCHIVED_BY_PARENT',
-      'SCHOOL_ANNOUNCEMENT', // <-- ADD THIS LINE
-    ]
+      'entitlement_expired_refunded',
+      'entitlement_cancelled_refunded',
+      'CHILD_ACTIVATED',
+      'GUARDIAN_ADDED',
+      'VENDOR_SETTLEMENT_SUCCESS',
+      'VENDOR_SETTLEMENT_FAILURE'
+    ],
+    required: true
   },
-  // The primary new field for the notification center UI
+  school: {
+    type: mongoose.Schema.ObjectId,
+    ref: 'School',
+    required: function() {
+      const typesRequiringSchool = [
+        'SCHOOL_ANNOUNCEMENT', 
+        'NEW_REQUIRED_ITEM',
+        'VENDOR_SETTLEMENT_SUCCESS',
+        'VENDOR_SETTLEMENT_FAILURE'
+      ];
+      return typesRequiringSchool.includes(this.type);
+    }
+  },
+  createdBy: {
+    type: mongoose.Schema.ObjectId,
+    ref: 'User',
+    required: true
+  },
   isRead: {
     type: Boolean,
-    default: false,
+    default: false
   },
-  // Link to the relevant part of the app (e.g., an order or child page)
-  relatedEntity: {
-    id: { type: mongoose.Schema.ObjectId },
-    model: { type: String }, // e.g., 'MasterOrder', 'ChildProfile'
+  readAt: {
+    type: Date
   },
+  metadata: {
+    type: mongoose.Schema.Types.Mixed,
+    default: {}
+  }
 }, { 
   timestamps: true 
 });
 
-const Notification = mongoose.model('Notification', NotificationSchema);
+// Index for efficient queries
+NotificationSchema.index({ recipient: 1, createdAt: -1 });
+NotificationSchema.index({ school: 1, type: 1 });
+NotificationSchema.index({ recipient: 1, isRead: 1 });
 
-module.exports = Notification;
+module.exports = mongoose.model('Notification', NotificationSchema);

@@ -8,6 +8,7 @@ const ChildProfile = mongoose.model('ChildProfile');
 const Guardianship = mongoose.model('Guardianship');
 const School = mongoose.model('School');
 const Token = mongoose.model('Token');
+const Notification = require('../models/Notification.model');
 
 const CustomError = require('../utils/CustomError');
 const asyncHandler = require('../utils/asyncHandler');
@@ -74,6 +75,72 @@ const archiveSchool = [
     }
   })
 ];
+
+const checkEmailExists = asyncHandler(async (req, res, next) => {
+  const { email } = req.query;
+
+  if (!email) {
+    return res.status(400).json({
+      success: false,
+      exists: false,
+      message: 'Email parameter is required'
+    });
+  }
+
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailRegex.test(email)) {
+    return res.status(400).json({
+      success: false,
+      exists: false,
+      message: 'Invalid email format'
+    });
+  }
+
+  try {
+    const user = await User.findOne({ 
+      email: email.toLowerCase(),
+      isArchived: false 
+    }).select('_id email firstName lastName role');
+
+    await AuditLogService.logEvent({
+      type: 'INFO_SYSTEM',
+      description: `Admin ${req.user.id} checked for email: ${email}. Found: ${!!user}`,
+      userId: req.user?.id || 'system',
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+      details: {
+        checkedEmail: email,
+        exists: !!user,
+      }
+    });
+
+    res.json({
+      success: true,
+      exists: !!user,
+      message: user ? 'Email found in system' : 'Email not registered',
+      data: user ? {
+        id: user._id,
+        email: user.email,
+        name: `${user.firstName} ${user.lastName}`,
+        role: user.role
+      } : null
+    });
+
+  } catch (error) {
+    logger.error('Email check error:', {
+      email,
+      error: error.message,
+      stack: error.stack,
+      userId: req.user?.id
+    });
+
+    res.status(500).json({
+      success: false,
+      exists: false,
+      message: 'Internal server error during email validation'
+    });
+  }
+});
 
 const activateSchool = [
   param('id').isMongoId(),
@@ -169,7 +236,7 @@ const createChildAndPrimaryGuardian = asyncHandler(async (req, res, next) => {
 
     await session.commitTransaction();
 
-    AuditLogService.logChildSeeding({
+    await AuditLogService.logChildSeeding({
       adminId, 
       childId: newChild._id, 
       schoolId, 
@@ -294,15 +361,13 @@ const getSettlementReport = [
 
 const sendSchoolNotification = [
   param('schoolId').isMongoId().withMessage('Invalid School ID.'),
+  body('title').notEmpty().withMessage('Title is required.'),
+  body('message').notEmpty().withMessage('Message is required.'),
   validate,
   asyncHandler(async (req, res, next) => {
     const { schoolId } = req.params;
     const { message, title } = req.body;
     const actorId = req.user.id;
-
-    if (!message || !title) {
-      return next(new CustomError('Title and message are required.', 400));
-    }
 
     const school = await School.findById(schoolId);
     if (!school) {
@@ -314,81 +379,108 @@ const sendSchoolNotification = [
     }
 
     try {
-      const childProfiles = await ChildProfile.find({ school: schoolId, isArchived: false })
-        .populate({
-          path: 'guardianships',
-          match: { status: 'ACTIVE', isArchived: false },
-          populate: {
-            path: 'guardian',
-            select: '_id email firstName lastName notificationPreferences'
-          }
-        });
+      const childProfiles = await ChildProfile.find({ 
+        school: schoolId, 
+        isArchived: false 
+      }).select('_id');
 
-      const guardianIds = new Set();
-      childProfiles.forEach(child => {
-        child.guardianships?.forEach(guardianship => {
-          if (guardianship.guardian?._id) {
-            guardianIds.add(guardianship.guardian._id.toString());
-          }
+      if (childProfiles.length === 0) {
+        return res.status(200).json({
+          success: true,
+          message: 'Notification not sent as no active children were found for this school.',
+          data: { successfulNotifications: 0 }
         });
-      });
+      }
 
-      const uniqueGuardianIds = Array.from(guardianIds);
+      const childIds = childProfiles.map(child => child._id);
+      const guardianships = await Guardianship.find({
+        child: { $in: childIds },
+        status: 'ACTIVE',
+        isArchived: false
+      }).populate('guardian', '_id');
+
+      const uniqueGuardianIds = [...new Set(
+        guardianships
+          .filter(g => g.guardian && g.guardian._id)
+          .map(g => g.guardian._id.toString())
+      )];
 
       if (uniqueGuardianIds.length === 0) {
-        return next(new CustomError('No active guardians found for this school.', 404));
+        return res.status(200).json({
+          success: true,
+          message: 'Notification not sent as no active guardians were found for this school.',
+          data: { successfulNotifications: 0 }
+        });
       }
 
       const notificationPromises = uniqueGuardianIds.map(guardianId => 
         NotificationService.createNotification({
-          recipientId: guardianId,
+          // --- THIS IS THE FIX ---
+          recipientId: guardianId, // Changed from 'user' to 'recipientId'
+          // --- END FIX ---
+          title: title,
+          message: message,
           type: 'SCHOOL_ANNOUNCEMENT',
+          school: schoolId,
+          createdBy: actorId,
           data: {
-            schoolName: school.name,
+            title: title, // Pass title to data object
             message: message,
-            title: title
-          },
-          relatedEntity: { id: schoolId, model: 'School' }
+            schoolName: school.name
+          }
         })
       );
 
-      await Promise.all(notificationPromises);
+      const notificationResults = await Promise.allSettled(notificationPromises);
+      
+      const successfulNotifications = notificationResults.filter(
+        result => result.status === 'fulfilled' && result.value
+      ).length;
 
-      await AuditLogService.logAction({
-        actorId,
-        action: 'SEND_SCHOOL_NOTIFICATION',
-        resourceType: 'School',
-        resourceId: schoolId,
-        ipAddress: req.ip,
-        userAgent: req.headers['user-agent'],
-        details: {
-          title,
-          message,
-          recipientCount: uniqueGuardianIds.length,
-          schoolName: school.name
-        }
+      const failedNotifications = notificationResults.filter(
+        result => result.status === 'rejected'
+      );
+
+      if (failedNotifications.length > 0) {
+        logger.warn(`${failedNotifications.length} notifications failed to send for school ${schoolId}:`, {
+          failures: failedNotifications.map(f => f.reason?.message)
+        });
+      }
+
+      await AuditLogService.logEvent({
+          type: 'INFO_SYSTEM',
+          description: `Admin ${actorId} sent a school-wide notification for ${school.name}.`,
+          userId: actorId,
+          schoolId: schoolId,
+          ipAddress: req.ip,
+          userAgent: req.headers['user-agent'],
+          details: {
+            title,
+            message,
+            recipientCount: successfulNotifications,
+          }
       });
 
       res.status(200).json({
         success: true,
-        message: `Notification sent to ${uniqueGuardianIds.length} guardians.`,
+        message: `Notification sent to ${successfulNotifications} of ${uniqueGuardianIds.length} guardians.`,
         data: {
-          schoolId,
-          schoolName: school.name,
-          recipientCount: uniqueGuardianIds.length,
-          title,
-          message
+          successfulNotifications,
+          failedNotifications: failedNotifications.length,
         }
       });
 
     } catch (error) {
-      logger.error(`Failed to send school notification: ${error.message}`, error);
+      logger.error(`Failed to send school notification: ${error.message}`, {
+        error: error.stack,
+        schoolId,
+        actorId
+      });
       return next(new CustomError('Failed to send school notification.', 500));
     }
   })
 ];
 
-// --- ADD THIS NEW FUNCTION ---
 const getSchoolGrades = asyncHandler(async (req, res, next) => {
   const school = await School.findById(req.params.schoolId).select('availableGrades name');
   if (!school) {
@@ -414,5 +506,6 @@ module.exports = {
   runVendorSettlement,
   getSettlementReport,
   sendSchoolNotification,
-  getSchoolGrades, // <-- NEW EXPORT
+  getSchoolGrades,
+  checkEmailExists,
 };

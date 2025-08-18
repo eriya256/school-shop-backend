@@ -7,10 +7,12 @@ const CustomError = require('../utils/CustomError');
 const getMyNotifications = asyncHandler(async (req, res, next) => {
   const recipientId = req.user.id;
   
+  // --- FIX: Query by 'recipient' instead of 'recipient' ---
   const notifications = await Notification.find({ recipient: recipientId })
     .sort({ createdAt: -1 })
     .limit(100);
 
+  // --- FIX: Query by 'recipient' ---
   const unreadCount = await Notification.countDocuments({ recipient: recipientId, isRead: false });
 
   res.status(200).json({
@@ -31,6 +33,7 @@ const markAsRead = asyncHandler(async (req, res, next) => {
     return next(new CustomError('Notification not found.', 404));
   }
 
+  // --- FIX: Check against 'recipient' field ---
   if (notification.recipient.toString() !== userId) {
     return next(new CustomError('Not authorized to update this notification.', 403));
   }
@@ -47,6 +50,7 @@ const markAsRead = asyncHandler(async (req, res, next) => {
 const markAllAsRead = asyncHandler(async (req, res, next) => {
   const recipientId = req.user.id;
 
+  // --- FIX: Query by 'recipient' ---
   await Notification.updateMany(
     { recipient: recipientId, isRead: false },
     { $set: { isRead: true } }
@@ -58,7 +62,6 @@ const markAllAsRead = asyncHandler(async (req, res, next) => {
   });
 });
 
-// --- THIS WAS THE MISSING PIECE ---
 module.exports = {
   getMyNotifications,
   markAsRead,

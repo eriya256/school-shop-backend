@@ -8,6 +8,7 @@ const {
   updateRequiredItem,
   deleteRequiredItemSoft, // Soft delete a required item
   activateRequiredItem,   // Unarchive a required item
+  getRequiredItemsForChild, // ADD THIS NEW IMPORT
 } = require('../controllers/requiredItem.controller'); // <-- Make sure controller is updated
 
 const { protect } = require('../middleware/auth.middleware');
@@ -32,6 +33,15 @@ router.get(
   authorize('PLATFORM_OWNER', 'SCHOOL_ADMIN', 'VENDOR_INTERNAL', 'VENDOR_EXTERNAL', 'PARENT', 'MANAGER', 'SPONSOR'),
   apiLimiter,
   getAllRequiredItems
+);
+
+// NEW ROUTE: Get required items for a specific child (more specific endpoint)
+router.get(
+  '/for-child',
+  protect,
+  authorize('PLATFORM_OWNER', 'SCHOOL_ADMIN', 'VENDOR_INTERNAL', 'VENDOR_EXTERNAL', 'PARENT', 'MANAGER', 'SPONSOR'),
+  apiLimiter,
+  getRequiredItemsForChild
 );
 
 // Get a single required item by ID (accessible by all relevant roles)

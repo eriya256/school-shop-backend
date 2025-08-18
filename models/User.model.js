@@ -19,6 +19,16 @@ const UserSchema = new mongoose.Schema({
   isActive: { type: Boolean, default: true },
   isArchived: { type: Boolean, default: false, select: false },
 
+// In User.model.js, add this field after line 12 (after role field):
+
+school: { 
+  type: mongoose.Schema.ObjectId, 
+  ref: 'School', 
+  required: function() {
+    return this.role === 'SCHOOL_ADMIN';
+  }
+},
+
   notificationPreferences: {
     email: {
       orderConfirmation: { type: Boolean, default: true },

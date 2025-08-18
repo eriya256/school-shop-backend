@@ -84,14 +84,17 @@ const archiveChild = async (childIdToArchive, actorId, ipAddress, session) => {
 
   console.log('💰 Checking wallet balance:', child.walletBalance);
   
-  // Block archiving if child has wallet balance
+  // --- THIS IS THE FIX ---
+  // Block archiving if child has a positive wallet balance.
   if (child.walletBalance > 0) {
     console.log('💰 Child has wallet balance, cannot archive');
+    // This specific error message is crucial for the frontend to detect.
     throw new CustomError(
       `Cannot archive child with remaining wallet balance of ${child.walletCurrency} ${child.walletBalance.toLocaleString()}. Please spend or contact support to settle the balance first.`, 
-      400
+      400 // 400 Bad Request is the correct status code for a failed business rule.
     );
   }
+  // --- END OF FIX ---
 
   console.log('✅ Wallet balance check passed, proceeding with archive');
 
@@ -108,9 +111,13 @@ const archiveChild = async (childIdToArchive, actorId, ipAddress, session) => {
     { session }
   );
 
-  // Cancel entitlements
+  // Cancel any active, future entitlements.
   await Entitlement.updateMany(
-    { child: childIdToArchive, status: 'ACTIVE' }, 
+    { 
+      child: childIdToArchive, 
+      status: 'ACTIVE',
+      validForDate: { $gte: new Date() } // Only cancel entitlements for today or future dates
+    }, 
     { $set: { status: ENTITLEMENT_STATUS.CANCELLED } }, 
     { session }
   );
@@ -135,7 +142,7 @@ const archiveChild = async (childIdToArchive, actorId, ipAddress, session) => {
   if (platformOwner && actor) {
     await NotificationService.createNotification({
       recipientId: platformOwner._id,
-      type: 'CHILD_ARCHIVED_BY_PARENT',
+      type: 'CHILD_ARCHIVED_BY_PARENT', // This type is now defined in notification.service.js
       data: {
         childName: `${child.firstName} ${child.lastName}`,
         parentEmail: actor.email,
@@ -213,6 +220,7 @@ const archiveSchool = async (schoolIdToArchive, actorId, ipAddress, session) => 
 
   const childrenInSchool = await ChildProfile.find({ school: schoolIdToArchive, isArchived: false }).session(session);
   for (const child of childrenInSchool) {
+    // Note: This will now throw an error if any child has a balance, halting the school archive. This is correct behavior.
     await archiveChild(child._id, actorId, ipAddress, session);
   }
 

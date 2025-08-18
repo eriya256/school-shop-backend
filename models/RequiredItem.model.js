@@ -16,13 +16,25 @@ const RequiredItemSchema = new mongoose.Schema({
     type: String,
     maxlength: [500, 'Description can not be more than 500 characters'],
   },
-  category: { // E.g., 'Canteen', 'Stationery', 'Uniform', 'Curriculum'
+  category: {
     type: String,
     required: [true, 'Please provide a category for the item'],
   },
+  // FIX: Add missing quantity field
+  quantity: {
+    type: Number,
+    required: true,
+    min: 1,
+    default: 1,
+  },
+  // FIX: Add grade field for better targeting
+  grade: {
+    type: String,
+    required: false,
+  },
   // If this item has a specific academic year it's required for
   academicYear: {
-    type: String, // e.g., "2024-2025"
+    type: String,
     required: false,
   },
   // To indicate if this item is currently required or just an approved type
@@ -30,7 +42,7 @@ const RequiredItemSchema = new mongoose.Schema({
     type: Boolean,
     default: true,
   },
-  isArchived: { // For soft-delete (Security G)
+  isArchived: {
     type: Boolean,
     default: false,
     select: false,

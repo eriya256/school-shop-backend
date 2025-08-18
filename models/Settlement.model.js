@@ -5,7 +5,7 @@ const SettlementSchema = new mongoose.Schema({
   batchId: {
     type: String,
     required: true,
-    unique: true,
+    // FIX: Remove unique constraint - multiple vendors can have same batchId
     trim: true,
   },
   vendor: {
@@ -69,6 +69,14 @@ const SettlementSchema = new mongoose.Schema({
     select: false,
   }
 }, { timestamps: true });
+
+// FIX: Create compound index for batchId + vendor uniqueness instead of unique batchId
+SettlementSchema.index({ batchId: 1, vendor: 1 }, { unique: true });
+
+// Additional useful indexes
+SettlementSchema.index({ vendor: 1, createdAt: -1 });
+SettlementSchema.index({ batchId: 1, createdAt: 1 });
+SettlementSchema.index({ status: 1, createdAt: -1 });
 
 const Settlement = mongoose.model('Settlement', SettlementSchema);
 module.exports = Settlement;

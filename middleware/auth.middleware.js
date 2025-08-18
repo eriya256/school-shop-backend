@@ -22,8 +22,12 @@ exports.protect = asyncHandler(async (req, res, next) => {
     console.log('🍪 Parsed cookies:', cookies);
     token = cookies.token;
     
-    if (token) {
-      console.log('✅ Token found in cookies');
+    // 🔧 FIXED: Check for invalid token values
+    if (token && token !== 'none' && token !== 'null' && token !== 'undefined') {
+      console.log('✅ Valid token found in cookies');
+    } else {
+      console.log('❌ Invalid or cleared token in cookies:', token);
+      token = null; // Reset token to null so we don't try to verify it
     }
   }
 
@@ -34,7 +38,7 @@ exports.protect = asyncHandler(async (req, res, next) => {
   }
 
   if (!token) {
-    console.log('❌ No token found anywhere');
+    console.log('❌ No valid token found anywhere');
     return next(new CustomError('Not authorized to access this route', 401));
   }
 
